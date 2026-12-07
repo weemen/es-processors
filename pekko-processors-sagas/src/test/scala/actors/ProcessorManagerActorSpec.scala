@@ -7,18 +7,33 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.concurrent.Eventually
 import processors.{BaseProcessor, TestEventA, TestEventB}
 
+import java.util.concurrent.ConcurrentLinkedQueue
 import scala.concurrent.duration.*
+import scala.concurrent.{ExecutionContext, Future}
+import scala.jdk.CollectionConverters.*
 import org.apache.pekko.actor.typed.{Behavior, SpawnProtocol}
 import org.apache.pekko.actor.typed.scaladsl.Behaviors
 
 class DummyProcessor(val name: String, listOfEvents: List[Any]) extends BaseProcessor(listOfEvents) {
-  var lastRegisteredEvent: Option[Any]             = None
-  override def registerEvent[A](event: A): Boolean = {
+  var lastRegisteredEvent: Option[Any]          = None
+  override def registerEvent[A](event: A): Unit = {
     lastRegisteredEvent = Some(event)
     super.registerEvent(event)
   }
-  override def process(): Option[Done]             = None
-  override def toString: String                    = s"MockManagerProcessor($name)"
+  override def process(): Option[Done]          = None
+  override def toString: String                 = s"MockManagerProcessor($name)"
+}
+
+/** Finishes once it has both events, asynchronously. */
+class PairProcessor(finished: ConcurrentLinkedQueue[String]) extends BaseProcessor(List(TestEventA, TestEventB)) {
+  override def processAsync()(using ExecutionContext): Future[Option[Done]] =
+    (for {
+      a <- getEventByType[TestEventA]
+      b <- getEventByType[TestEventB]
+    } yield Future { finished.add(s"${a.value}-${b.value}"); Done }) match {
+      case Some(work) => work.map(Some(_))
+      case None       => Future.successful(None)
+    }
 }
 
 class ProcessorManagerActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike with Matchers with Eventually {
@@ -82,6 +97,21 @@ class ProcessorManagerActorSpec extends ScalaTestWithActorTestKit with AnyWordSp
       eventually {
         processor1.lastRegisteredEvent shouldBe Some(eventA)
         processor2.lastRegisteredEvent shouldBe Some(eventB)
+      }
+    }
+
+    "give every identifier its own processor when registered as a factory" in {
+      val manager  = spawn(ProcessorManagerActor("manager-5"))
+      val finished = new ConcurrentLinkedQueue[String]()
+      manager ! RegisterProcessorFactory("pair", List(TestEventA, TestEventB), () => new PairProcessor(finished))
+
+      manager ! ProcessEvent(TestEventA("x"), "factory-1")
+      manager ! ProcessEvent(TestEventA("y"), "factory-2")
+      manager ! ProcessEvent(TestEventB(2), "factory-2")
+      manager ! ProcessEvent(TestEventB(1), "factory-1")
+
+      eventually {
+        finished.asScala.toSet shouldBe Set("x-1", "y-2")
       }
     }
   }
