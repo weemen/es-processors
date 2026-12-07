@@ -58,3 +58,35 @@ def main(): Unit = {
   system.terminate()
 }
 ```
+## One processor per identifier (recommended)
+`RegisterProcessor(processor)` shares one processor instance, and so its events, between every identifier.
+Register a factory instead: the manager then builds a fresh processor for every identifier, removes its stored events
+once `process` returns `Some(Done)` and stops its actor.
+
+```scala
+managerActor ! RegisterProcessorFactory(
+  name = "upload",                        // part of the recovery id: keep it stable between deployments
+  listOfEvents = List(classOf[DomainEventA], classOf[DomainEventB]),
+  create = () => new SomeProcessorType(List(classOf[DomainEventA], classOf[DomainEventB]))
+)
+// replyTo gets Done once the event is stored, e.g. to commit a Kafka offset only then
+managerActor ! ProcessEvent(eventA, field_to_match_1, replyTo = Some(ackRef))
+```
+
+## Asynchronous processors, retries and timeouts
+Extend `AsyncProcessor` and implement `processAsync(): Future[Option[Done]]` when finishing a process needs I/O.
+A failed future is retried after `retry-backoff * attempt`, at most `max-retries` times, so the work must be safe to
+repeat. Override `timeout` to stop waiting for the remaining events; `onTimeout()` then runs once and may finish the
+process with the events it has.
+
+## Configuration
+The defaults are in `reference.conf`; override them in your `application.conf`:
+
+```hocon
+es-processors-sagas {
+  recovery.strategy.type = "local"            # or "redis"
+  recovery.strategy.local.storage_path = "/tmp/es-processors-sagas"
+  processing.retry-backoff = 5s
+  processing.max-retries = 5
+}
+```

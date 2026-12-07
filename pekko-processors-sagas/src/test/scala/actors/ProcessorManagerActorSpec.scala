@@ -12,13 +12,13 @@ import org.apache.pekko.actor.typed.{Behavior, SpawnProtocol}
 import org.apache.pekko.actor.typed.scaladsl.Behaviors
 
 class DummyProcessor(val name: String, listOfEvents: List[Any]) extends BaseProcessor(listOfEvents) {
-  var lastRegisteredEvent: Option[Any]          = None
-  override def registerEvent[A](event: A): Unit = {
+  var lastRegisteredEvent: Option[Any]             = None
+  override def registerEvent[A](event: A): Boolean = {
     lastRegisteredEvent = Some(event)
     super.registerEvent(event)
   }
-  override def process(): Option[Done]          = None
-  override def toString: String                 = s"MockManagerProcessor($name)"
+  override def process(): Option[Done]             = None
+  override def toString: String                    = s"MockManagerProcessor($name)"
 }
 
 class ProcessorManagerActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike with Matchers with Eventually {

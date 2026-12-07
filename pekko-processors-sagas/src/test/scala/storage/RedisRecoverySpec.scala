@@ -21,7 +21,17 @@ class RedisRecoverySpec extends AnyWordSpec with Matchers with BeforeAndAfterEac
   private var recovery: RedisRecovery          = uninitialized
   private var jedis: Jedis                     = uninitialized
 
-  override def beforeEach(): Unit = {
+  private lazy val redisAvailable: Boolean =
+    scala.util
+      .Using(new java.net.Socket())(_.connect(new java.net.InetSocketAddress(redisConfig.host, redisConfig.port), 500))
+      .isSuccess
+
+  // Cancels instead of failing without a Redis; beforeEach runs before this, so it skips its setup then too.
+  override def withFixture(test: NoArgTest) =
+    if redisAvailable then super.withFixture(test)
+    else org.scalatest.Canceled(s"Redis is not reachable on ${redisConfig.host}:${redisConfig.port}")
+
+  override def beforeEach(): Unit = if redisAvailable then {
     recovery = new RedisRecovery(redisConfig)
     jedis = new Jedis(redisConfig.host, redisConfig.port)
     jedis.auth(redisConfig.username, redisConfig.password)

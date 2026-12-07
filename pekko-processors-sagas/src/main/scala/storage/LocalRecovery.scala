@@ -9,6 +9,8 @@ import java.io.*
 class LocalRecovery(config: StorageConfig.Local) extends Recovery {
   private val logger = LoggerFactory.getLogger(getClass)
 
+  new File(config.storagePath).mkdirs()
+
   override def recover(actorId: String): List[CborSerializable] = {
     logger.info(s"[LocalRecovery] Recovering events for actorId: $actorId from path: ${config.storagePath}")
     var events      = List.empty[CborSerializable]
