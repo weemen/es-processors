@@ -21,13 +21,12 @@ final case class DomainEventC(myPropertyC: String, myPropertyD: Int) extends Cbo
 
 class SomeProcessorType(listOfEvents: List[Any]) extends BaseProcessor(listOfEvents):
 
-def process(): Option[Done] = {
-  for
-    eventA <- getEventByType[DomainEventA]
-    eventB <- getEventByType[DomainEventB]
-    // Do something with eventA and eventB here
-  yield Done
-}
+  override def process(): Option[Done] =
+    for
+      eventA <- getEventByType[DomainEventA]
+      eventB <- getEventByType[DomainEventB]
+      // Do something with eventA and eventB here
+    yield Done
 
 @main
 def main(): Unit = {
@@ -55,6 +54,7 @@ def main(): Unit = {
   managerActor ! RegisterProcessor(processor)
   managerActor ! ProcessEvent(eventA, field_to_match_1)
   managerActor ! ProcessEvent(eventB, field_to_match_1) // Use same ID as event
+  Thread.sleep(1000) // let the processing actor finish before shutting down
   system.terminate()
 }
 ```
