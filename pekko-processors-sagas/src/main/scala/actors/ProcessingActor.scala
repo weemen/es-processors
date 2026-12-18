@@ -8,7 +8,12 @@ import org.apache.pekko.actor.typed.scaladsl.{AbstractBehavior, ActorContext, Be
 import processors.BaseProcessor
 import storage.{LocalRecovery, RedisRecovery, Recovery}
 
+import scala.concurrent.ExecutionContext
+import scala.util.{Failure, Success, Try}
+
 object ProcessingActor {
+  private final case class Processed(result: Try[Option[Any]])
+
   def apply(actorId: String, processorType: BaseProcessor): Behavior[Any] =
     Behaviors.setup[Any] { context =>
       val serviceKey = ServiceKey[Any](s"worker-$actorId")
@@ -46,22 +51,39 @@ class ProcessingActor(actorId: String, processorType: BaseProcessor, recovery: R
 ) extends AbstractBehavior[Any](context) {
   context.log.info(s"ProcessorActor for ${processorType.getClass.getSimpleName} (re)started with actorId: $actorId")
 
+  private given ExecutionContext = context.executionContext
+  private var processing         = false
+  private var rerun              = false // an event arrived while processing
+
+  private def startProcessing(): Unit = {
+    processing = true
+    rerun = false
+    context.pipeToSelf(processorType.processAsync())(ProcessingActor.Processed(_))
+  }
+
   override def onMessage(msg: Any): Behavior[Any] = {
     msg match {
-      case event: CborSerializable =>
+      case event: CborSerializable                         =>
         recovery.save(actorId = actorId, event = event)
         processorType.registerEvent(msg)
-        val result: Option[Any] = processorType.process()
-        result match {
-          case Some(event) =>
-            context.log.info(s"Yielded event: $event")
-            recovery.delete(actorId = actorId)
-          case None        => context.log.info(s"No event yielded")
-        }
-      case _                       =>
+        if (processing) rerun = true else startProcessing()
+        this
+      case ProcessingActor.Processed(Success(None))        =>
+        context.log.info(s"No event yielded")
+        if (rerun) startProcessing() else processing = false
+        this
+      case ProcessingActor.Processed(Success(Some(event))) =>
+        context.log.info(s"Yielded event: $event")
+        recovery.delete(actorId = actorId)
+        Behaviors.stopped
+      case ProcessingActor.Processed(Failure(ex))          =>
+        context.log.error(s"Processing failed for actorId: $actorId, giving up", ex)
+        recovery.delete(actorId = actorId)
+        Behaviors.stopped
+      case _                                               =>
         context.log.debug(s"Received message that is not CborSerializable: $msg")
+        this
     }
-    this
   }
 
   override def onSignal: PartialFunction[Signal, Behavior[Any]] = {

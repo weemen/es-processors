@@ -3,7 +3,9 @@ import actors.CborSerializable
 import org.apache.pekko.Done
 
 import scala.collection.mutable.ListBuffer
+import scala.concurrent.{ExecutionContext, Future}
 import scala.reflect.ClassTag
+import scala.util.Try
 
 abstract class BaseProcessor(val listOfEvents: List[Any]) extends CborSerializable:
   protected val registeredEvents: ListBuffer[Any] = ListBuffer.empty
@@ -25,4 +27,8 @@ abstract class BaseProcessor(val listOfEvents: List[Any]) extends CborSerializab
   def getEventByType[T](using ct: ClassTag[T]): Option[T] =
     registeredEvents.collectFirst { case e: T => e }
 
-  def process(): Option[Done]
+  /** Some(Done) once the process is finished. Override this or [[processAsync]]. */
+  def process(): Option[Done] = None
+
+  /** Override instead of [[process]] when finishing the process needs I/O, such as a gRPC call. */
+  def processAsync()(using ExecutionContext): Future[Option[Done]] = Future.fromTry(Try(process()))

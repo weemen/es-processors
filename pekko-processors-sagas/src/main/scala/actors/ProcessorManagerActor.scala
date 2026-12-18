@@ -16,7 +16,12 @@ import scala.collection.mutable.ListBuffer
 import scala.concurrent.Await
 import scala.concurrent.duration.*
 
-final case class RegisterProcessor(processor: BaseProcessor)   extends CborSerializable
+final case class RegisterProcessor(processor: BaseProcessor) extends CborSerializable
+
+/** Registers a processor type: `create` builds a fresh processor for every identifier, so identifiers never share
+  * events. Its actor is named `<name>-<identifier>`; it stops once the process finished.
+  */
+final case class RegisterProcessorFactory(name: String, listOfEvents: List[Any], create: () => BaseProcessor)
 final case class ProcessEvent[A](event: A, identifier: String) extends CborSerializable
 
 object ProcessorManagerActor {
@@ -33,18 +38,22 @@ class ProcessorManagerActor(actorId: String)(using context: ActorContext[Any]) e
   implicit val timeout: Timeout                                  = 3.seconds
   implicit val scheduler: org.apache.pekko.actor.typed.Scheduler = context.system.scheduler
 
-  private val registeredProcessors: ListBuffer[BaseProcessor] = ListBuffer.empty
+  private val registeredProcessors: ListBuffer[BaseProcessor]           = ListBuffer.empty
+  private val registeredFactories: ListBuffer[RegisterProcessorFactory] = ListBuffer.empty
 
   override def onMessage(msg: Any): Behavior[Any] = {
     msg match {
-      case processor: RegisterProcessor    =>
+      case processor: RegisterProcessor      =>
         context.log.info(
           s"[ProcessorManagerActor] Registering processor: ${processor.processor.getClass.getSimpleName}"
         )
         registeredProcessors.addOne(processor.processor)
-      case ProcessEvent(event, identifier) =>
+      case factory: RegisterProcessorFactory =>
+        context.log.info(s"[ProcessorManagerActor] Registering processor factory: ${factory.name}")
+        registeredFactories.addOne(factory)
+      case ProcessEvent(event, identifier)   =>
         broadcastEvent(event, identifier)
-      case _                               => context.log.info(s"[ProcessorManagerActor] I cannot handler this message: ${msg.toString}")
+      case _                                 => context.log.info(s"[ProcessorManagerActor] I cannot handler this message: ${msg.toString}")
     }
     this
   }
@@ -72,6 +81,11 @@ class ProcessorManagerActor(actorId: String)(using context: ActorContext[Any]) e
         context.log.info(s"Event $msgInstanceType not found in ${processor.getClass.getSimpleName}")
       }
     })
+    registeredFactories.foreach(factory =>
+      if (factory.listOfEvents.map(getClassName).contains(msgInstanceType)) {
+        getOrCreateActor(context.system, s"${factory.name}-$identifier", factory.create()).tell(event)
+      }
+    )
   }
 
   def getActorByActorId(system: ActorSystem[?], actorId: String)(implicit
@@ -84,7 +98,7 @@ class ProcessorManagerActor(actorId: String)(using context: ActorContext[Any]) e
     listing.serviceInstances(serviceKey).headOption
   }
 
-  def getOrCreateActor(system: ActorSystem[?], actorId: String, processor: BaseProcessor)(implicit
+  def getOrCreateActor(system: ActorSystem[?], actorId: String, processor: => BaseProcessor)(implicit
       timeout: Timeout,
       scheduler: org.apache.pekko.actor.typed.Scheduler
   ): ActorRef[Any] = {
@@ -101,7 +115,7 @@ class ProcessorManagerActor(actorId: String)(using context: ActorContext[Any]) e
   def spawnActorForBaseProcessor(
       system: ActorSystem[?],
       actorId: String,
-      processor: BaseProcessor
+      processor: => BaseProcessor
   )(implicit timeout: Timeout, scheduler: org.apache.pekko.actor.typed.Scheduler): ActorRef[Any] = {
     // We try to spawn via the actor context first, which is more standard for child actors.
     // The previous implementation tried to use SpawnProtocol on the system, which is only needed if spawning from outside.

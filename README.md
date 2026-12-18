@@ -58,3 +58,18 @@ def main(): Unit = {
   system.terminate()
 }
 ```
+## One processor per identifier
+`RegisterProcessor(processor)` shares one processor instance, and so its events, between every identifier. Register a
+factory to get a fresh processor per identifier; its actor stops once the process returned `Some(Done)`:
+
+```scala
+managerActor ! RegisterProcessorFactory(
+  name = "some-process", // the actor is named "some-process-<identifier>"
+  listOfEvents = List(classOf[DomainEventA], classOf[DomainEventB]),
+  create = () => new SomeProcessorType(List(classOf[DomainEventA], classOf[DomainEventB]))
+)
+```
+
+## Asynchronous processors
+Override `processAsync(): Future[Option[Done]]` instead of `process()` when finishing a process needs I/O. A failed
+future is logged and the process is given up.
