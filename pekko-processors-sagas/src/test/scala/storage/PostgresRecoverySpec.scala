@@ -109,6 +109,25 @@ class PostgresRecoverySpec extends AnyWordSpec with Matchers with BeforeAndAfter
       new PostgresRecovery(postgresConfig).recover(actorId) shouldBe events
     }
 
+    "share one connection between instances, as every actor builds its own" in {
+      def connections(): Int =
+        scala.util.Using.resource(connection.createStatement()) { statement =>
+          scala.util.Using.resource(
+            statement.executeQuery("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")
+          ) { rs =>
+            rs.next()
+            rs.getInt(1)
+          }
+        }
+
+      val before = connections()
+      (1 to 20).foreach(i =>
+        new PostgresRecovery(postgresConfig).save(s"actor-many-$i", PostgresRecoveryTestEvent(i, "x"))
+      )
+
+      connections() shouldBe before
+    }
+
     "reject a table name that is not a plain identifier" in {
       an[IllegalArgumentException] should be thrownBy new PostgresRecovery(postgresConfig.copy(table = "bad;name"))
     }

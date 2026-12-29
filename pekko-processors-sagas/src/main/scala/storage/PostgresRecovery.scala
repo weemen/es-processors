@@ -5,6 +5,7 @@ import config.StorageConfig
 import org.slf4j.LoggerFactory
 
 import java.sql.{Connection, DriverManager, PreparedStatement, SQLException}
+import scala.collection.mutable
 import scala.util.Using
 
 class PostgresRecovery(config: StorageConfig.Postgres) extends Recovery {
@@ -17,14 +18,17 @@ class PostgresRecovery(config: StorageConfig.Postgres) extends Recovery {
   )
   private val table = config.table
 
-  private val connection: Connection = {
-    logger.info(s"[PostgresRecovery] Connecting to Postgres at ${config.url}")
-    DriverManager.getConnection(config.url, config.user, config.password)
+  // Every actor builds its own PostgresRecovery, so they share one connection per database instead of one each.
+  private val database = PostgresRecovery.databaseFor(config)
+
+  database.synchronized {
+    if (!database.createdTables.contains(table)) {
+      createTable()
+      database.createdTables += table
+    }
   }
 
-  createTableIfMissing()
-
-  private def createTableIfMissing(): Unit = {
+  private def createTable(): Unit = {
     val columns = "seq BIGSERIAL PRIMARY KEY, actor_id TEXT NOT NULL, payload BYTEA NOT NULL"
     val index   = s"${table.replace('.', '_')}_actor_id_idx"
     List(
@@ -32,9 +36,9 @@ class PostgresRecovery(config: StorageConfig.Postgres) extends Recovery {
       s"CREATE INDEX IF NOT EXISTS $index ON $table (actor_id, seq)"
     ).foreach { ddl =>
       try {
-        Using.resource(connection.createStatement())(_.execute(ddl))
+        Using.resource(database.connection.createStatement())(_.execute(ddl))
       } catch {
-        // Actors starting together race on IF NOT EXISTS: the loser gets duplicate_table or unique_violation.
+        // Processes starting together race on IF NOT EXISTS: the loser gets duplicate_table or unique_violation.
         case e: SQLException if e.getSQLState == "42P07" || e.getSQLState == "23505" =>
           logger.debug(s"[PostgresRecovery] $table was created concurrently: ${e.getMessage}")
       }
@@ -42,12 +46,14 @@ class PostgresRecovery(config: StorageConfig.Postgres) extends Recovery {
   }
 
   private def withStatement[A](sql: String, actorId: String)(use: PreparedStatement => A): A =
-    Using.resource(connection.prepareStatement(sql)) { statement =>
-      statement.setString(1, actorId)
-      use(statement)
+    database.synchronized {
+      Using.resource(database.connection.prepareStatement(sql)) { statement =>
+        statement.setString(1, actorId)
+        use(statement)
+      }
     }
 
-  override def recover(actorId: String): List[CborSerializable] = synchronized {
+  override def recover(actorId: String): List[CborSerializable] = {
     logger.info(s"[PostgresRecovery] Recovering events for actorId: $actorId from table: $table")
     val events = withStatement(s"SELECT payload FROM $table WHERE actor_id = ? ORDER BY seq", actorId) { statement =>
       Using.resource(statement.executeQuery()) { rs =>
@@ -59,7 +65,7 @@ class PostgresRecovery(config: StorageConfig.Postgres) extends Recovery {
     events
   }
 
-  override def save(actorId: String, event: CborSerializable): Unit = synchronized {
+  override def save(actorId: String, event: CborSerializable): Unit = {
     logger.info(s"[PostgresRecovery] Saving event for actorId: $actorId to table: $table")
     withStatement(s"INSERT INTO $table (actor_id, payload) VALUES (?, ?)", actorId) { statement =>
       statement.setBytes(2, EventSerialization.toBytes(event))
@@ -67,14 +73,33 @@ class PostgresRecovery(config: StorageConfig.Postgres) extends Recovery {
     }
   }
 
-  override def delete(actorId: String): Unit = synchronized {
+  override def delete(actorId: String): Unit = {
     logger.info(s"[PostgresRecovery] Deleting all recovery events for actorId: $actorId from table: $table")
     withStatement(s"DELETE FROM $table WHERE actor_id = ?", actorId)(_.executeUpdate())
   }
 
-  override def doesFileExists(actorId: String): Boolean = synchronized {
+  override def doesFileExists(actorId: String): Boolean =
     withStatement(s"SELECT EXISTS (SELECT 1 FROM $table WHERE actor_id = ?)", actorId) { statement =>
       Using.resource(statement.executeQuery())(rs => rs.next() && rs.getBoolean(1))
     }
+}
+
+object PostgresRecovery {
+  private val logger = LoggerFactory.getLogger(getClass)
+
+  /** One connection per database for the whole JVM; its users lock on it, and it remembers the tables it created. */
+  private final class Database(val connection: Connection) {
+    val createdTables: mutable.Set[String] = mutable.Set.empty
+  }
+
+  private val databases = mutable.Map.empty[(String, String, String), Database]
+
+  private def databaseFor(config: StorageConfig.Postgres): Database = synchronized {
+    databases.getOrElseUpdate(
+      (config.url, config.user, config.password), {
+        logger.info(s"[PostgresRecovery] Connecting to Postgres at ${config.url}")
+        Database(DriverManager.getConnection(config.url, config.user, config.password))
+      }
+    )
   }
 }

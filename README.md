@@ -103,6 +103,9 @@ CREATE TABLE IF NOT EXISTS recovery_events (seq BIGSERIAL PRIMARY KEY, actor_id 
 CREATE INDEX IF NOT EXISTS recovery_events_actor_id_idx ON recovery_events (actor_id, seq);
 ```
 
+All processing actors in one JVM share a single connection per database (`url`, `user`, `password`), so the number
+of in-flight processes does not count against the server's `max_connections`.
+
 `table` may be schema-qualified (`my_schema.recovery_events`, the schema must exist) and must be a plain identifier.
 `make postgres-start` and `make redis-build redis-start` run local containers with the credentials above, which the
 recovery specs use as well.
