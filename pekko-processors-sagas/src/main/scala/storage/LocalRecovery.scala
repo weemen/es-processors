@@ -4,7 +4,8 @@ import actors.CborSerializable
 import config.StorageConfig
 import org.slf4j.LoggerFactory
 
-import java.io.*
+import java.io.File
+import java.nio.file.{Files, Paths}
 
 class LocalRecovery(config: StorageConfig.Local) extends Recovery {
   private val logger = LoggerFactory.getLogger(getClass)
@@ -21,10 +22,7 @@ class LocalRecovery(config: StorageConfig.Local) extends Recovery {
       val file = new File(s"${config.storagePath}/$actorId-$eventNumber.bin")
       if (file.exists()) {
         logger.debug(s"[LocalRecovery] Found recovery file: ${file.getPath}")
-        val ois   = new ObjectInputStream(new FileInputStream(file))
-        val event = ois.readObject().asInstanceOf[CborSerializable]
-        events = events :+ event
-        ois.close()
+        events = events :+ EventSerialization.fromBytes(Files.readAllBytes(file.toPath))
         eventNumber += 1
       } else {
         keepGoing = false
@@ -41,9 +39,7 @@ class LocalRecovery(config: StorageConfig.Local) extends Recovery {
     }
     val fileName    = s"${config.storagePath}/$actorId-$eventNumber.bin"
     logger.info(s"[LocalRecovery] Saving event for actorId: $actorId to file: $fileName")
-    val oos         = new ObjectOutputStream(new FileOutputStream(fileName))
-    oos.writeObject(event)
-    oos.close()
+    Files.write(Paths.get(fileName), EventSerialization.toBytes(event))
   }
 
   override def delete(actorId: String): Unit = {

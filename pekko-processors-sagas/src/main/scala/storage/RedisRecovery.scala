@@ -5,7 +5,6 @@ import config.StorageConfig
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.Jedis
 
-import java.io.*
 import java.util.Base64
 
 class RedisRecovery(config: StorageConfig.Redis) extends Recovery {
@@ -25,21 +24,11 @@ class RedisRecovery(config: StorageConfig.Redis) extends Recovery {
     jedis
   }
 
-  private def serialize(event: CborSerializable): String = {
-    val baos = new ByteArrayOutputStream()
-    val oos  = new ObjectOutputStream(baos)
-    oos.writeObject(event)
-    oos.close()
-    Base64.getEncoder.encodeToString(baos.toByteArray)
-  }
+  private def serialize(event: CborSerializable): String =
+    Base64.getEncoder.encodeToString(EventSerialization.toBytes(event))
 
-  private def deserialize(base64: String): CborSerializable = {
-    val data = Base64.getDecoder.decode(base64)
-    val ois  = new ObjectInputStream(new ByteArrayInputStream(data))
-    val obj  = ois.readObject().asInstanceOf[CborSerializable]
-    ois.close()
-    obj
-  }
+  private def deserialize(base64: String): CborSerializable =
+    EventSerialization.fromBytes(Base64.getDecoder.decode(base64))
 
   override def recover(actorId: String): List[CborSerializable] = {
     import scala.jdk.CollectionConverters.*

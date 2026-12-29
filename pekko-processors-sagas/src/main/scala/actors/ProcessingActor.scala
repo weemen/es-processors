@@ -6,7 +6,7 @@ import org.apache.pekko.actor.typed.{Behavior, PostStop, PreRestart, Signal}
 import org.apache.pekko.actor.typed.receptionist.{Receptionist, ServiceKey}
 import org.apache.pekko.actor.typed.scaladsl.{AbstractBehavior, ActorContext, Behaviors}
 import processors.BaseProcessor
-import storage.{LocalRecovery, RedisRecovery, Recovery}
+import storage.{LocalRecovery, PostgresRecovery, RedisRecovery, Recovery}
 
 import scala.concurrent.ExecutionContext
 import scala.util.{Failure, Success, Try}
@@ -24,13 +24,13 @@ object ProcessingActor {
       val strategy = config.getConfig("es-processors-sagas.recovery.strategy").getString("type")
 
       val recovery = strategy match {
-        case "local" =>
+        case "local"    =>
           LocalRecovery(
             StorageConfig.Local(
               config.getConfig("es-processors-sagas.recovery.strategy.local").getString("storage_path")
             )
           )
-        case "redis" =>
+        case "redis"    =>
           val redisConfig = config.getConfig("es-processors-sagas.recovery.strategy.redis")
           RedisRecovery(
             StorageConfig.Redis(
@@ -40,7 +40,17 @@ object ProcessingActor {
               port = redisConfig.getInt("port")
             )
           )
-        case _       => throw new Exception("Strategy not supported")
+        case "postgres" =>
+          val postgresConfig = config.getConfig("es-processors-sagas.recovery.strategy.postgres")
+          PostgresRecovery(
+            StorageConfig.Postgres(
+              url = postgresConfig.getString("url"),
+              user = postgresConfig.getString("user"),
+              password = postgresConfig.getString("password"),
+              table = postgresConfig.getString("table")
+            )
+          )
+        case _          => throw new Exception("Strategy not supported")
       }
       new ProcessingActor(actorId, processorType, recovery: Recovery)(using context)
     }

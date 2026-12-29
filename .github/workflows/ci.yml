@@ -44,5 +44,15 @@ jobs:
             docker exec redis-recovery redis-cli ping && break
             sleep 1
           done
+      # Same Postgres user and database as the Makefile, so PostgresRecoverySpec runs instead of being cancelled.
+      - name: Start Postgres
+        run: |
+          docker run --name postgres-recovery -p 5432:5432 \
+            -e POSTGRES_USER=es-processors-sagas -e POSTGRES_PASSWORD=es-processors-sagas \
+            -e POSTGRES_DB=es-processors-sagas -d postgres:16
+          for i in $(seq 1 30); do
+            docker exec postgres-recovery pg_isready -U es-processors-sagas -d es-processors-sagas && break
+            sleep 1
+          done
       - name: Run tests
         run: sbt -batch test

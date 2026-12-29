@@ -70,6 +70,43 @@ managerActor ! RegisterProcessorFactory(
 )
 ```
 
+## Recovery storage
+Every processing actor saves the events it receives and replays them when it restarts. Where they are kept is chosen by
+`es-processors-sagas.recovery.strategy.type`: `"local"` (files, the default), `"redis"` or `"postgres"`. Each strategy
+reads its own block next to it:
+
+```hocon
+es-processors-sagas.recovery.strategy {
+  type = "postgres"
+  local {
+    storage_path = "pekko-processors-sagas/src/main/resources/recovery"
+  }
+  redis {
+    host = localhost
+    port = 6379
+    username = "es-processors-sagas"
+    password = "es-processors-sagas"
+  }
+  postgres {
+    url = "jdbc:postgresql://localhost:5432/es-processors-sagas"
+    user = "es-processors-sagas"
+    password = "es-processors-sagas"
+    table = "recovery_events"
+  }
+}
+```
+
+The Postgres table and its index are created on first use, so there is nothing to set up by hand:
+
+```sql
+CREATE TABLE IF NOT EXISTS recovery_events (seq BIGSERIAL PRIMARY KEY, actor_id TEXT NOT NULL, payload BYTEA NOT NULL);
+CREATE INDEX IF NOT EXISTS recovery_events_actor_id_idx ON recovery_events (actor_id, seq);
+```
+
+`table` may be schema-qualified (`my_schema.recovery_events`, the schema must exist) and must be a plain identifier.
+`make postgres-start` and `make redis-build redis-start` run local containers with the credentials above, which the
+recovery specs use as well.
+
 ## Asynchronous processors
 Override `processAsync(): Future[Option[Done]]` instead of `process()` when finishing a process needs I/O. A failed
 future is logged and the process is given up.

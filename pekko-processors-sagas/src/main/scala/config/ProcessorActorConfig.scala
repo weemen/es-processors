@@ -5,6 +5,7 @@ import cats.data.Reader
 enum StorageConfig:
   case Local(storagePath: String)
   case Redis(username: String, password: String, host: String, port: Int)
+  case Postgres(url: String, user: String, password: String, table: String)
 
 final case class ProcessorActorConfig(strategy: String, config: StorageConfig)
 
