@@ -128,6 +128,21 @@ class PostgresRecoverySpec extends AnyWordSpec with Matchers with BeforeAndAfter
       connections() shouldBe before
     }
 
+    "reconnect when the shared connection was ended by the server" in {
+      val actorId = "actor-reconnect"
+      val event   = PostgresRecoveryTestEvent(1, "after-reconnect")
+
+      scala.util.Using.resource(connection.createStatement())(
+        _.execute(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        )
+      )
+
+      val recovery = new PostgresRecovery(postgresConfig)
+      recovery.save(actorId, event)
+      recovery.recover(actorId) shouldBe List(event)
+    }
+
     "reject a table name that is not a plain identifier" in {
       an[IllegalArgumentException] should be thrownBy new PostgresRecovery(postgresConfig.copy(table = "bad;name"))
     }

@@ -87,19 +87,28 @@ class PostgresRecovery(config: StorageConfig.Postgres) extends Recovery {
 object PostgresRecovery {
   private val logger = LoggerFactory.getLogger(getClass)
 
-  /** One connection per database for the whole JVM; its users lock on it, and it remembers the tables it created. */
-  private final class Database(val connection: Connection) {
+  /** One connection per database for the whole JVM; its users lock on it, and it remembers the tables it created.
+    *
+    * A connection that has died (server restart, failover, idle drop) is replaced the next time it is used.
+    */
+  private final class Database(config: StorageConfig.Postgres) {
     val createdTables: mutable.Set[String] = mutable.Set.empty
+    private var current: Connection        = open()
+
+    private def open(): Connection = {
+      logger.info(s"[PostgresRecovery] Connecting to Postgres at ${config.url}")
+      DriverManager.getConnection(config.url, config.user, config.password)
+    }
+
+    def connection: Connection = {
+      if (current.isClosed || !current.isValid(2)) current = open()
+      current
+    }
   }
 
   private val databases = mutable.Map.empty[(String, String, String), Database]
 
   private def databaseFor(config: StorageConfig.Postgres): Database = synchronized {
-    databases.getOrElseUpdate(
-      (config.url, config.user, config.password), {
-        logger.info(s"[PostgresRecovery] Connecting to Postgres at ${config.url}")
-        Database(DriverManager.getConnection(config.url, config.user, config.password))
-      }
-    )
+    databases.getOrElseUpdate((config.url, config.user, config.password), Database(config))
   }
 }
